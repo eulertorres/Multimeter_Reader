@@ -3,6 +3,7 @@ import numpy as np
 import pyautogui
 import matplotlib.pyplot as plt
 from matplotlib.widgets import Slider, Button, CheckButtons
+from matplotlib.animation import FuncAnimation # Importar FuncAnimation
 from datetime import datetime
 import json
 import time
@@ -14,7 +15,7 @@ origem_y = 511
 zoom = 0.972  # fator de escala
 
 # Parâmetros para thresholds (pode ser ajustado via slider se necessário)
-threshold_template = {"0": 100, "1": 100, "2": 100, "3": 100}
+threshold_template = {"0": 180, "1": 180, "2": 180, "3": 180}
 
 # Parâmetros de ajuste de imagem
 brilho = 0
@@ -27,6 +28,9 @@ tempos = []
 # Flags de medição e tracking
 medicao_ativa = False
 tracking_ativo = False
+# BUG FIX: Adicionar a inicialização do dicionário 'posicionando'
+posicionando = {"0": False, "1": False, "2": False, "3": False}
+
 
 # ================= Variáveis de Tracking pelo Quadrado do Display =================
 # Variáveis para selecionar a região do display (bounding box)
@@ -139,7 +143,7 @@ def calcular_digito(img, template, threshold):
     ativos = []
     for ponto in template:
         lum = calcular_luminosidade_ponto(img, ponto)
-        ativos.append(lum < threshold)
+        ativos.append(lum > threshold)
     return ''.join(['1' if a else '0' for a in ativos])
 
 def desenhar_template(ax, template, cor='r', thresh=100, img_gray=None):
@@ -152,37 +156,27 @@ def desenhar_template(ax, template, cor='r', thresh=100, img_gray=None):
                 ax.text(x, y, f"{val:.0f}", color=cor, fontsize=8, alpha=0.7)
 
 # ================= Interface Unificada (Preview + Controles) =================
-# Cria uma janela menor (por exemplo, 8x6 polegadas)
 fig = plt.figure(figsize=(8,6))
-
-# Área de preview (parte superior)
 ax_preview = fig.add_axes([0.05, 0.35, 0.9, 0.6])
 ax_preview.set_title("Preview da Captura")
 
-# Sliders (na parte inferior esquerda)
-ax_slider_zoom      = fig.add_axes([0.05, 0.28, 0.3, 0.03])
-ax_slider_origem_x  = fig.add_axes([0.05, 0.24, 0.3, 0.03])
-ax_slider_origem_y  = fig.add_axes([0.05, 0.20, 0.3, 0.03])
-ax_slider_brilho    = fig.add_axes([0.05, 0.16, 0.3, 0.03])
+# Sliders e outros widgets (código inalterado)
+ax_slider_zoom = fig.add_axes([0.05, 0.28, 0.3, 0.03])
+ax_slider_origem_x = fig.add_axes([0.05, 0.24, 0.3, 0.03])
+ax_slider_origem_y = fig.add_axes([0.05, 0.20, 0.3, 0.03])
+ax_slider_brilho = fig.add_axes([0.05, 0.16, 0.3, 0.03])
 ax_slider_contraste = fig.add_axes([0.05, 0.12, 0.3, 0.03])
-
-slider_zoom      = Slider(ax_slider_zoom, 'Zoom', 0.5, 4.0, valinit=zoom)
-slider_origem_x  = Slider(ax_slider_origem_x, 'Origem X', 950, 1920, valinit=origem_x)
-slider_origem_y  = Slider(ax_slider_origem_y, 'Origem Y', 0, 900, valinit=origem_y)
-slider_brilho    = Slider(ax_slider_brilho, 'Brilho', -100, 100, valinit=brilho)
+slider_zoom = Slider(ax_slider_zoom, 'Zoom', 0.5, 4.0, valinit=zoom)
+slider_origem_x = Slider(ax_slider_origem_x, 'Origem X', 950, 1920, valinit=origem_x)
+slider_origem_y = Slider(ax_slider_origem_y, 'Origem Y', 0, 900, valinit=origem_y)
+slider_brilho = Slider(ax_slider_brilho, 'Brilho', -100, 100, valinit=brilho)
 slider_contraste = Slider(ax_slider_contraste, 'Contraste', 0.5, 3.0, valinit=contraste)
-
-# Botões de ação (parte inferior central e direita)
-ax_bt_start     = fig.add_axes([0.4, 0.20, 0.15, 0.06])
-button_start    = Button(ax_bt_start, 'Iniciar/Parar')
-
-ax_bt_tracking  = fig.add_axes([0.4, 0.12, 0.15, 0.06])
+ax_bt_start = fig.add_axes([0.4, 0.20, 0.15, 0.06])
+button_start = Button(ax_bt_start, 'Iniciar/Parar')
+ax_bt_tracking = fig.add_axes([0.4, 0.12, 0.15, 0.06])
 button_tracking = Button(ax_bt_tracking, 'Tracking: Off')
-
 ax_bt_borda = fig.add_axes([0.4, 0.04, 0.15, 0.06])
 button_borda = Button(ax_bt_borda, 'Selecionar Borda')
-
-# Botões para posicionar os templates dos dígitos (lado direito)
 ax_bt_d0 = fig.add_axes([0.6, 0.20, 0.12, 0.06])
 ax_bt_d1 = fig.add_axes([0.73, 0.20, 0.12, 0.06])
 ax_bt_d2 = fig.add_axes([0.6, 0.12, 0.12, 0.06])
@@ -191,27 +185,20 @@ button_d0 = Button(ax_bt_d0, 'Posicionar D0')
 button_d1 = Button(ax_bt_d1, 'Posicionar D1')
 button_d2 = Button(ax_bt_d2, 'Posicionar D2')
 button_d3 = Button(ax_bt_d3, 'Posicionar D3')
-
-# Caixa de seleção para ignorar dígitos (lado direito inferior)
 ax_ignore = fig.add_axes([0.6, 0.04, 0.25, 0.12])
 check_labels = ["Ignorar D0", "Ignorar D1", "Ignorar D2", "Ignorar D3"]
 check_status = [ignore_digits["0"], ignore_digits["1"], ignore_digits["2"], ignore_digits["3"]]
 check_ignore = CheckButtons(ax_ignore, check_labels, check_status)
 
+# ================= Callbacks e Funções de Evento (código inalterado) =================
 def ignore_callback(label):
-    # Atualiza o dicionário global ignore_digits conforme a caixa marcada/desmarcada
-    if label == "Ignorar D0":
-        ignore_digits["0"] = not ignore_digits["0"]
-    elif label == "Ignorar D1":
-        ignore_digits["1"] = not ignore_digits["1"]
-    elif label == "Ignorar D2":
-        ignore_digits["2"] = not ignore_digits["2"]
-    elif label == "Ignorar D3":
-        ignore_digits["3"] = not ignore_digits["3"]
+    if label == "Ignorar D0": ignore_digits["0"] = not ignore_digits["0"]
+    elif label == "Ignorar D1": ignore_digits["1"] = not ignore_digits["1"]
+    elif label == "Ignorar D2": ignore_digits["2"] = not ignore_digits["2"]
+    elif label == "Ignorar D3": ignore_digits["3"] = not ignore_digits["3"]
     print("Ignore digits:", ignore_digits)
 check_ignore.on_clicked(ignore_callback)
 
-# ================= Atualização dos Parâmetros via Sliders =================
 def update_params(val):
     global origem_x, origem_y, zoom, brilho, contraste
     origem_x = int(slider_origem_x.val)
@@ -226,76 +213,62 @@ slider_origem_y.on_changed(update_params)
 slider_brilho.on_changed(update_params)
 slider_contraste.on_changed(update_params)
 
-# ================= Função de Captura =================
 def capturar():
     largura = int(430 / zoom)
-    altura  = int(300 / zoom)
+    altura = int(300 / zoom)
     img = np.array(pyautogui.screenshot(region=(origem_x, origem_y, largura, altura)))
     img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     return img
 
-# ================= Função de Identificação e Exibição =================
 def identificar_e_exibir(current_time, frame_processado, frame_gray):
-    # Para cada dígito, se não estiver ignorado, lê-o; caso contrário, exibe "-" como placeholder
     resultado = []
-    # Dígito 0
-    if ignore_digits["0"]:
-        resultado.append("-")
-    else:
-        if len(template_d0) == 7:
-            seg = calcular_digito(frame_processado, template_d0, threshold_template["0"])
-            resultado.append(str(identificar_digito(seg)))
-        else:
-            resultado.append("?")
-    # Dígito 1
-    if ignore_digits["1"]:
-        resultado.append("-")
-    else:
-        if len(template_d1) == 7:
-            seg = calcular_digito(frame_processado, template_d1, threshold_template["1"])
-            resultado.append(str(identificar_digito(seg)))
-        else:
-            resultado.append("?")
-    # Dígito 2
-    if ignore_digits["2"]:
-        resultado.append("-")
-    else:
-        if len(template_d2) == 7:
-            seg = calcular_digito(frame_processado, template_d2, threshold_template["2"])
-            resultado.append(str(identificar_digito(seg)))
-        else:
-            resultado.append("?")
-    # Dígito 3
-    if ignore_digits["3"]:
-        resultado.append("-")
-    else:
-        if len(template_d3) == 7:
-            seg = calcular_digito(frame_processado, template_d3, threshold_template["3"])
-            resultado.append(str(identificar_digito(seg)))
-        else:
-            resultado.append("?")
-    ax_preview.set_title("Dígitos: " + " ".join(resultado))
-    # Se nenhum dígito lido for "?" (erro), então concatena os dígitos não ignorados e registra
-    if "?" not in resultado:
-        # Concatena somente os dígitos que não são ignorados (ignorados serão pulados)
-        numero = "".join([d for d in resultado if d != "-"])
-        if numero != "":
-            digitos_por_tempo.append(int(numero))
-            tempos.append(current_time)
+    templates = [template_d0, template_d1, template_d2, template_d3]
+    
+    # --- INÍCIO DO CABEÇALHO DE DEBUG ---
+    # Imprime um cabeçalho a cada frame para facilitar a leitura no console
+    print("--- Verificação de Segmentos ---")
+    # --- FIM DO CABEÇALHO DE DEBUG ---
 
-# ================= Modo de Posicionamento dos Templates =================
+    for i, template in enumerate(templates):
+        if ignore_digits[str(i)]:
+            resultado.append("-")
+        else:
+            if len(template) == 7:
+                # Calcula a string de 7 segmentos (ex: '1111110')
+                seg = calcular_digito(frame_processado, template, threshold_template[str(i)])
+                
+                # Reconhece o dígito a partir da string
+                digito_reconhecido = str(identificar_digito(seg))
+                
+                # ======================================================================
+                # LINHA DE DEBUG PRINCIPAL: Imprime o status de cada dígito
+                print(f"DEBUG | Dígito {i}: Segmentos='{seg}' | Reconhecido='{digito_reconhecido}'")
+                # ======================================================================
+
+                resultado.append(digito_reconhecido)
+            else:
+                resultado.append("?")
+    
+    ax_preview.set_title("Dígitos: " + " ".join(resultado))
+    if "?" not in resultado:
+        numero_str = "".join([d for d in resultado if d != "-"])
+        if numero_str:
+            try:
+                numero = int(numero_str)
+                # Este print só ocorrerá se TODOS os dígitos forem reconhecidos
+                print(f"SUCESSO! Número final detectado: {numero}")
+                digitos_por_tempo.append(numero)
+                tempos.append(current_time)
+            except ValueError:
+                print(f"Erro ao converter '{numero_str}' para inteiro.")
+
+
 def ativar_template(digito):
     def func(event):
         global posicionando
         posicionando[str(digito)] = True
-        if digito == 0:
-            template_d0.clear()
-        elif digito == 1:
-            template_d1.clear()
-        elif digito == 2:
-            template_d2.clear()
-        elif digito == 3:
-            template_d3.clear()
+        templates = [template_d0, template_d1, template_d2, template_d3]
+        templates[digito].clear()
         print(f"Posicionando dígito {digito}: clique nos 7 pontos (ordem a, b, c, d, e, f, g).")
     return func
 button_d0.on_clicked(ativar_template(0))
@@ -303,15 +276,13 @@ button_d1.on_clicked(ativar_template(1))
 button_d2.on_clicked(ativar_template(2))
 button_d3.on_clicked(ativar_template(3))
 
-# ================= Botão para Selecionar Borda do Display (para tracking) =================
 def selecionar_borda(event):
-    global selecionando_borda, tracking_bbox_points, tracking_bbox, tracking_template
+    global selecionando_borda, tracking_bbox_points
     selecionando_borda = True
     tracking_bbox_points = []
     print("Selecione 4 pontos que definem as bordas do display (em ordem arbitrária).")
 button_borda.on_clicked(selecionar_borda)
 
-# ================= Toggle de Tracking Automático =================
 def toggle_tracking(event):
     global tracking_ativo, tracking_template, tracking_bbox
     tracking_ativo = not tracking_ativo
@@ -319,15 +290,14 @@ def toggle_tracking(event):
         button_tracking.label.set_text("Tracking: On")
         frame = capturar()
         frame_gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
-        if tracking_bbox is not None:
+        if tracking_bbox:
             x, y, w, h = tracking_bbox
             tracking_template = frame_gray[y:y+h, x:x+w].copy()
         else:
-            # Se a região de tracking não foi definida, usa o centro do frame
             h, w = frame_gray.shape
             tracking_bbox = (w//4, h//4, w//2, h//2)
-            tracking_template = frame_gray[tracking_bbox[1]:tracking_bbox[1]+tracking_bbox[3],
-                                            tracking_bbox[0]:tracking_bbox[0]+tracking_bbox[2]].copy()
+            x, y, w, h = tracking_bbox
+            tracking_template = frame_gray[y:y+h, x:x+w].copy()
         print("Tracking ativado.")
     else:
         button_tracking.label.set_text("Tracking: Off")
@@ -335,20 +305,17 @@ def toggle_tracking(event):
         print("Tracking desativado.")
 button_tracking.on_clicked(toggle_tracking)
 
-# ================= Captura de Cliques na Área de Preview =================
 def on_click(event):
-    global selecionando_borda, tracking_bbox_points
-    if event.inaxes != ax_preview:
-        return
+    global selecionando_borda, tracking_bbox_points, tracking_bbox
+    if event.inaxes != ax_preview: return
     pt = (event.xdata, event.ydata)
-    # Se estiver selecionando a região de borda para tracking:
+
     if selecionando_borda:
         tracking_bbox_points.append(pt)
         ax_preview.plot(pt[0], pt[1], 'mo', markersize=8)
         fig.canvas.draw()
         print(f"Ponto para borda: ({pt[0]:.1f}, {pt[1]:.1f})")
         if len(tracking_bbox_points) == 4:
-            # Calcula a bounding box: mínimo x, mínimo y, largura e altura
             xs = [p[0] for p in tracking_bbox_points]
             ys = [p[1] for p in tracking_bbox_points]
             x_min, y_min = min(xs), min(ys)
@@ -357,49 +324,28 @@ def on_click(event):
             selecionando_borda = False
             print("Região de tracking definida:", tracking_bbox)
     else:
-        # Se não estiver selecionando a borda, verifica se algum template está em modo de posicionamento
-        for dig in posicionando:
-            if posicionando[dig]:
-                if dig == "0":
-                    template_d0.append(pt)
-                    ax_preview.plot(pt[0], pt[1], 'ro', markersize=6)
-                    print(f"D0 - Ponto {len(template_d0)}: ({pt[0]:.1f}, {pt[1]:.1f})")
-                    if len(template_d0) == 7:
-                        posicionando["0"] = False
-                        print("Template completo para D0.")
-                        salvar_configuracoes()
-                elif dig == "1":
-                    template_d1.append(pt)
-                    ax_preview.plot(pt[0], pt[1], 'go', markersize=6)
-                    print(f"D1 - Ponto {len(template_d1)}: ({pt[0]:.1f}, {pt[1]:.1f})")
-                    if len(template_d1) == 7:
-                        posicionando["1"] = False
-                        print("Template completo para D1.")
-                        salvar_configuracoes()
-                elif dig == "2":
-                    template_d2.append(pt)
-                    ax_preview.plot(pt[0], pt[1], 'bo', markersize=6)
-                    print(f"D2 - Ponto {len(template_d2)}: ({pt[0]:.1f}, {pt[1]:.1f})")
-                    if len(template_d2) == 7:
-                        posicionando["2"] = False
-                        print("Template completo para D2.")
-                        salvar_configuracoes()
-                elif dig == "3":
-                    template_d3.append(pt)
-                    ax_preview.plot(pt[0], pt[1], 'co', markersize=6)
-                    print(f"D3 - Ponto {len(template_d3)}: ({pt[0]:.1f}, {pt[1]:.1f})")
-                    if len(template_d3) == 7:
-                        posicionando["3"] = False
-                        print("Template completo para D3.")
-                        salvar_configuracoes()
+        for dig_str, is_pos in posicionando.items():
+            if is_pos:
+                dig = int(dig_str)
+                templates = [template_d0, template_d1, template_d2, template_d3]
+                colors = ['r', 'g', 'b', 'c']
+                
+                templates[dig].append(pt)
+                ax_preview.plot(pt[0], pt[1], colors[dig] + 'o', markersize=6)
+                print(f"D{dig} - Ponto {len(templates[dig])}: ({pt[0]:.1f}, {pt[1]:.1f})")
+                
+                if len(templates[dig]) == 7:
+                    posicionando[dig_str] = False
+                    print(f"Template completo para D{dig}.")
+                    salvar_configuracoes()
+                
                 fig.canvas.draw()
                 break
 fig.canvas.mpl_connect('button_press_event', on_click)
 
-# ================= Botão Iniciar/Parar =================
 time_zero = None
 def iniciar_parar(event):
-    global medicao_ativa, time_zero, digitos_por_tempo, tempos
+    global medicao_ativa, time_zero
     medicao_ativa = not medicao_ativa
     if medicao_ativa:
         time_zero = datetime.now()
@@ -409,49 +355,57 @@ def iniciar_parar(event):
         print("Medição iniciada.")
     else:
         exportar_dados_para_txt(tempos, digitos_por_tempo)
-        print("Dados salvos em dados_digitos.txt")
-        # Exibe o gráfico dos dígitos medidos
-        plt.figure()
-        plt.plot([t.total_seconds() for t in tempos], digitos_por_tempo, 'bo-')
-        plt.xlabel('Tempo (s)')
-        plt.ylabel('Número lido (concatenação dos dígitos não ignorados)')
-        plt.title('Medição dos dígitos')
-        plt.show()
+        button_start.label.set_text("Iniciar")
+        print("Medição parada.")
+        if tempos and digitos_por_tempo:
+            fig_graph, ax_graph = plt.subplots()
+            ax_graph.plot([t.total_seconds() for t in tempos], digitos_por_tempo, 'bo-')
+            ax_graph.set_xlabel('Tempo (s)')
+            ax_graph.set_ylabel('Número lido')
+            ax_graph.set_title('Medição dos dígitos')
+            fig_graph.show()
         restaurar_templates()
-        button_start.label.set_text("Iniciar/Parar")
-        print("Templates restaurados para os valores originais.")
+        print("Templates restaurados.")
 button_start.on_clicked(iniciar_parar)
 
-# ================= Loop Principal =================
-while True:
+
+# ================= Loop Principal (Agora com FuncAnimation) =================
+
+def update(frame_num):
+    """Esta função será chamada repetidamente pela FuncAnimation."""
+    global tracking_template, tracking_bbox, template_d0, template_d1, template_d2, template_d3
+    
     frame = capturar()
     frame_processado = tratar_imagem(frame, brilho, contraste)
     frame_gray = cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
     
-    # Se o tracking estiver ativo e a região de bounding box foi definida, usa template matching
+    # Se o tracking estiver ativo, atualiza as coordenadas
     if tracking_ativo and tracking_bbox is not None and tracking_template is not None:
-        # Procura a melhor correspondência da região template na imagem atual
         res = cv2.matchTemplate(frame_gray, tracking_template, cv2.TM_CCOEFF_NORMED)
         _, max_val, _, max_loc = cv2.minMaxLoc(res)
-        # Calcula deslocamento (dx, dy) entre a posição atual da bbox e a nova posição
-        x_old, y_old, w, h = tracking_bbox
-        dx = max_loc[0] - x_old
-        dy = max_loc[1] - y_old
-        # Atualiza a bounding box e o template
-        tracking_bbox = (max_loc[0], max_loc[1], w, h)
-        tracking_template = frame_gray[max_loc[1]:max_loc[1]+h, max_loc[0]:max_loc[0]+w].copy()
-        # Atualiza todos os templates (dígitos) somando o deslocamento detectado
-        def atualizar_template(template):
-            return [(p[0] + dx, p[1] + dy) for p in template]
-        if template_d0: template_d0 = atualizar_template(template_d0)
-        if template_d1: template_d1 = atualizar_template(template_d1)
-        if template_d2: template_d2 = atualizar_template(template_d2)
-        if template_d3: template_d3 = atualizar_template(template_d3)
-    
+        
+        # Apenas atualiza se a correspondência for boa (evita saltos)
+        if max_val > 0.7:
+            x_old, y_old, w, h = tracking_bbox
+            dx = max_loc[0] - x_old
+            dy = max_loc[1] - y_old
+            
+            tracking_bbox = (max_loc[0], max_loc[1], w, h)
+            tracking_template = frame_gray[max_loc[1]:max_loc[1]+h, max_loc[0]:max_loc[0]+w].copy()
+            
+            def atualizar_template(template):
+                return [(p[0] + dx, p[1] + dy) for p in template]
+
+            if template_d0: template_d0 = atualizar_template(template_d0)
+            if template_d1: template_d1 = atualizar_template(template_d1)
+            if template_d2: template_d2 = atualizar_template(template_d2)
+            if template_d3: template_d3 = atualizar_template(template_d3)
+            
+    # Limpa e redesenha a área de preview
     ax_preview.cla()
     ax_preview.imshow(frame_processado, cmap='gray')
     
-    # Desenha os templates com seus valores de cinza (de forma sutil)
+    # Desenha os templates
     desenhar_template(ax_preview, template_d0, cor='r', thresh=threshold_template["0"], img_gray=frame_processado)
     desenhar_template(ax_preview, template_d1, cor='g', thresh=threshold_template["1"], img_gray=frame_processado)
     desenhar_template(ax_preview, template_d2, cor='b', thresh=threshold_template["2"], img_gray=frame_processado)
@@ -460,6 +414,12 @@ while True:
     if medicao_ativa:
         current_time = datetime.now() - time_zero
         identificar_e_exibir(current_time, frame_processado, frame_gray)
-    
-    fig.canvas.draw_idle()
-    plt.pause(0.03)  # aproximadamente 30 FPS
+    else:
+        # Mantém o título atualizado mesmo quando parado
+        ax_preview.set_title("Preview da Captura")
+
+# Cria a animação. interval=33ms é ~30 FPS
+ani = FuncAnimation(fig, update, interval=33, cache_frame_data=False)
+
+# Inicia a interface gráfica
+plt.show()
